@@ -1,6 +1,7 @@
 import argparse
 
 from kernelguard.controller import run_trace
+from kernelguard.env_check import check_environment
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -10,14 +11,25 @@ def create_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("trace", help="trace execve events")
+    commands.add_parser("doctor", help="check the environment")
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None) -> int:
     args = create_parser().parse_args(argv)
     if args.command == "trace":
         run_trace()
+        return 0
+    if args.command == "doctor":
+        failed = False
+        for name, passed, detail in check_environment():
+            status = "PASS" if passed else "FAIL"
+            print(f"{status} {name}: {detail}")
+            if not passed:
+                failed = True
+        return 1 if failed else 0
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

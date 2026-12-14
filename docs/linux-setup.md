@@ -15,3 +15,7 @@ sudo python3 -m kernelguard trace
 
 The tracer requires a Linux kernel with BCC and the syscall tracepoint
 `syscalls:sys_enter_execve` available.
+
+## Results on my machine
+
+Linux setup not tested yet

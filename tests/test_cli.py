@@ -1,6 +1,9 @@
 import unittest
+import contextlib
+import io
+from unittest.mock import patch
 
-from kernelguard.cli import create_parser
+from kernelguard.cli import create_parser, main
 from kernelguard.controller import format_event
 
 
@@ -14,6 +17,25 @@ class CliTests(unittest.TestCase):
             format_event(123, 45, "python", "/usr/bin/python"),
             "PID 123 (PPID 45) python: execve /usr/bin/python",
         )
+
+    def test_doctor_command_parses(self):
+        args = create_parser().parse_args(["doctor"])
+        self.assertEqual(args.command, "doctor")
+
+    @patch("kernelguard.cli.check_environment")
+    def test_doctor_returns_nonzero_for_failure(self, check_environment):
+        check_environment.return_value = [
+            ("Linux", True, "Linux"),
+            ("BCC", False, "bcc import failed"),
+        ]
+        output = io.StringIO()
+
+        with contextlib.redirect_stdout(output):
+            exit_code = main(["doctor"])
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("PASS Linux: Linux", output.getvalue())
+        self.assertIn("FAIL BCC: bcc import failed", output.getvalue())
 
 
 if __name__ == "__main__":
