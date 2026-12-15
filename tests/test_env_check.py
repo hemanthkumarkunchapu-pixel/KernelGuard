@@ -85,6 +85,30 @@ class EnvironmentCheckTests(unittest.TestCase):
         self.assertTrue(results[4][1])
         self.assertIn("/lib/modules/6.8.0-test/build", results[4][2])
 
+    @patch("kernelguard.env_check.importlib.import_module")
+    @patch("kernelguard.env_check.os.path.exists")
+    @patch("kernelguard.env_check.os.geteuid", create=True)
+    @patch("kernelguard.env_check.platform.release")
+    @patch("kernelguard.env_check.platform.system")
+    def test_environment_passes_linux_check_in_wsl(
+        self,
+        system,
+        release,
+        geteuid,
+        exists,
+        import_module,
+    ):
+        system.return_value = "Linux"
+        release.return_value = "6.18.58.1-microsoft-standard-WSL2"
+        geteuid.return_value = 0
+        exists.return_value = True
+        import_module.return_value = object()
+
+        results = check_environment()
+
+        self.assertTrue(results[0][1])
+        self.assertEqual(results[0][2], "Linux")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,10 +11,10 @@ def check_environment() -> List[CheckResult]:
     results: List[CheckResult] = []
 
     system = platform.system()
+    kernel_release = platform.release()
     is_linux = system == "Linux"
     results.append(("Linux", is_linux, system or "Unknown"))
 
-    kernel_release = platform.release()
     kernel_passed = bool(kernel_release)
     results.append(
         (

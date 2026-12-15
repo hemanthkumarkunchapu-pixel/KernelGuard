@@ -1,4 +1,5 @@
 import argparse
+import sys
 
 from kernelguard.controller import run_trace
 from kernelguard.env_check import check_environment
@@ -18,8 +19,12 @@ def create_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = create_parser().parse_args(argv)
     if args.command == "trace":
-        run_trace()
-        return 0
+        try:
+            run_trace()
+            return 0
+        except RuntimeError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
     if args.command == "doctor":
         failed = False
         for name, passed, detail in check_environment():

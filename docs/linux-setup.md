@@ -1,21 +1,61 @@
-# Linux setup (not tested yet)
+# Linux setup
 
-Install BCC from Ubuntu's Linux system packages:
+KernelGuard requires Linux, root privileges, BCC, and either kernel BTF
+data or matching kernel headers.
+
+## Ubuntu
+
+Run this setup on Ubuntu. WSL can run the `doctor` checks, but whether BPF
+tracing works depends on the WSL kernel's eBPF support and permissions.
+
+If the project is open in Windows VS Code and you run commands from a
+PowerShell terminal, enter WSL before using Linux commands:
+
+```powershell
+wsl
+```
+
+Then change to the project inside WSL:
+
+```sh
+cd "/mnt/c/INTERNSHIP INFO TACT/KernelGuard"
+```
+
+Do not run `cd "/mnt/c/..."` or `sudo python3 ...` directly in PowerShell;
+PowerShell does not interpret WSL mount paths or Linux `sudo` commands.
+If tracing fails with `Permission denied`, the kernel does not allow this
+BPF program to load; use a WSL kernel with eBPF support enabled or run on a
+native Linux host or Linux virtual machine.
+
+Install BCC and the headers for the running kernel:
 
 ```sh
 sudo apt update
-sudo apt install bpfcc-tools python3-bpfcc
+sudo apt install bpfcc-tools python3-bpfcc linux-headers-$(uname -r)
 ```
 
-From the project directory, run the tracer with the system Python:
+If `/sys/kernel/btf/vmlinux` and `/lib/modules/$(uname -r)/build` are
+both missing after installation, reboot, then verify that the selected
+kernel package is supported by this Ubuntu release.
+
+From the project directory, verify the environment with the system Python:
+
+```sh
+sudo python3 -m kernelguard doctor
+```
+
+Every check should report `PASS`. Then run the tracer:
 
 ```sh
 sudo python3 -m kernelguard trace
 ```
 
-The tracer requires a Linux kernel with BCC and the syscall tracepoint
-`syscalls:sys_enter_execve` available.
+Press `Ctrl-C` to stop tracing.
 
-## Results on my machine
+## Requirements
 
-Linux setup not tested yet
+- A Linux kernel with the `syscalls:sys_enter_execve` tracepoint.
+- BCC Python bindings from the Linux distribution packages (the `bcc` package
+  must not be installed only inside a virtual environment).
+- Root privileges.
+- Kernel BTF data at `/sys/kernel/btf/vmlinux`, or matching kernel headers.

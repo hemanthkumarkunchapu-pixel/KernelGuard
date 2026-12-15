@@ -37,6 +37,17 @@ class CliTests(unittest.TestCase):
         self.assertIn("PASS Linux: Linux", output.getvalue())
         self.assertIn("FAIL BCC: bcc import failed", output.getvalue())
 
+    @patch("kernelguard.cli.run_trace")
+    def test_trace_reports_runtime_error_cleanly(self, run_trace):
+        run_trace.side_effect = RuntimeError("native Linux required")
+        output = io.StringIO()
+
+        with contextlib.redirect_stderr(output):
+            exit_code = main(["trace"])
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("ERROR: native Linux required", output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

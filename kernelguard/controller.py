@@ -19,7 +19,19 @@ def run_trace() -> None:
     from bcc import BPF
 
     program = Path(__file__).parent / "ebpf" / "execve_trace.c"
-    bpf = BPF(src_file=str(program))
+    try:
+        bpf = BPF(src_file=str(program))
+    except Exception as exc:
+        detail = (
+            str(exc).strip().splitlines()[-1]
+            if str(exc).strip()
+            else exc.__class__.__name__
+        )
+        raise RuntimeError(
+            "Failed to load the BPF program. Check that the Linux kernel "
+            "permits eBPF tracepoints and that the process has sufficient "
+            f"privileges. Original error: {detail}"
+        ) from exc
 
     def handle_event(cpu, data, size):
         event = ctypes.cast(data, ctypes.POINTER(ExecEvent)).contents
