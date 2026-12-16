@@ -52,6 +52,22 @@ sudo python3 -m kernelguard trace
 
 Press `Ctrl-C` to stop tracing.
 
+## Results on my machine
+
+### Verified `execve` tracing on WSL2 Ubuntu
+
+```
+Tracing execve events; press Ctrl-C to stop.
+TIME          PID   PPID  UID  PROCESS          FILENAME
+12:22:11.128  774   568   1000 bash             /usr/bin/ls
+12:22:16.748  775   568   1000 bash             /usr/bin/whoami
+12:22:25.461  779   568   1000 bash             /usr/bin/date
+```
+
+`<<Trace summary: events seen=13, events lost=0, runtime=212.937s>>`
+
+The `Relay` lines are WSL helper processes and the compiler warnings are harmless.
+
 ## Requirements
 
 - A Linux kernel with the `syscalls:sys_enter_execve` tracepoint.

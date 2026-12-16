@@ -1,7 +1,7 @@
 import argparse
 import sys
 
-from kernelguard.controller import run_trace
+from kernelguard.controller import TraceError, run_trace
 from kernelguard.env_check import check_environment
 
 
@@ -22,6 +22,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             run_trace()
             return 0
+        except TraceError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return exc.exit_code
         except RuntimeError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1

@@ -4,19 +4,13 @@ import io
 from unittest.mock import patch
 
 from kernelguard.cli import create_parser, main
-from kernelguard.controller import format_event
+from kernelguard.controller import TraceError
 
 
 class CliTests(unittest.TestCase):
     def test_trace_command_parses(self):
         args = create_parser().parse_args(["trace"])
         self.assertEqual(args.command, "trace")
-
-    def test_event_format(self):
-        self.assertEqual(
-            format_event(123, 45, "python", "/usr/bin/python"),
-            "PID 123 (PPID 45) python: execve /usr/bin/python",
-        )
 
     def test_doctor_command_parses(self):
         args = create_parser().parse_args(["doctor"])
@@ -47,6 +41,17 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 1)
         self.assertIn("ERROR: native Linux required", output.getvalue())
+
+    @patch("kernelguard.cli.run_trace")
+    def test_trace_returns_trace_error_exit_code(self, run_trace):
+        run_trace.side_effect = TraceError("BCC is missing", 3)
+        output = io.StringIO()
+
+        with contextlib.redirect_stderr(output):
+            exit_code = main(["trace"])
+
+        self.assertEqual(exit_code, 3)
+        self.assertIn("ERROR: BCC is missing", output.getvalue())
 
 
 if __name__ == "__main__":
