@@ -1,10 +1,14 @@
 import contextlib
+import ctypes
 import datetime
 import io
+import os
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from kernelguard.controller import TraceError, format_event, run_trace
+from kernelguard.cli import main
+from kernelguard.controller import ExecEvent, TraceError, format_event, run_trace
 
 
 class EventFormatterTests(unittest.TestCase):
@@ -87,6 +91,94 @@ class TraceErrorTests(unittest.TestCase):
             output.getvalue(),
         )
         bpf["events"].open_perf_buffer.assert_called_once()
+
+    def test_output_appends_header_and_events(self):
+        bcc = MagicMock()
+        bpf = bcc.BPF.return_value
+        event = ExecEvent()
+        event.pid = 123
+        event.ppid = 45
+        event.uid = 1000
+        event.comm = b"python"
+        event.filename = b"/usr/bin/python"
+        event_pointer = ctypes.pointer(event)
+
+        def open_perf_buffer(callback, lost_cb):
+            callback(0, event_pointer, ctypes.sizeof(event))
+
+        bpf["events"].open_perf_buffer.side_effect = open_perf_buffer
+        bpf.perf_buffer_poll.side_effect = KeyboardInterrupt
+        output = io.StringIO()
+
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = os.path.join(directory, "events.log")
+            with open(output_path, "w", encoding="utf-8") as event_file:
+                event_file.write("previous line\n")
+            with patch("kernelguard.controller._is_root", return_value=True):
+                with patch(
+                    "kernelguard.controller.importlib.import_module",
+                    return_value=bcc,
+                ):
+                    with contextlib.redirect_stdout(output):
+                        run_trace(output=output_path)
+
+            with open(output_path, encoding="utf-8") as event_file:
+                contents = event_file.read()
+
+        self.assertTrue(contents.startswith("previous line\n"))
+        self.assertIn("TIME", contents)
+        self.assertIn("123 45 1000 python /usr/bin/python", contents)
+        self.assertIn(f"Output file: {output_path}", output.getvalue())
+        self.assertIn(f"output={output_path}", output.getvalue())
+
+    def test_quiet_suppresses_events_but_prints_summary(self):
+        bcc = MagicMock()
+        bpf = bcc.BPF.return_value
+        event = ExecEvent()
+        event.pid = 123
+        event.ppid = 45
+        event.uid = 1000
+        event.comm = b"python"
+        event.filename = b"/usr/bin/python"
+
+        def open_perf_buffer(callback, lost_cb):
+            callback(0, ctypes.pointer(event), ctypes.sizeof(event))
+
+        bpf["events"].open_perf_buffer.side_effect = open_perf_buffer
+        bpf.perf_buffer_poll.side_effect = KeyboardInterrupt
+        output = io.StringIO()
+
+        with patch("kernelguard.controller._is_root", return_value=True):
+            with patch(
+                "kernelguard.controller.importlib.import_module",
+                return_value=bcc,
+            ):
+                with contextlib.redirect_stdout(output):
+                    run_trace(quiet=True)
+
+        terminal_output = output.getvalue()
+        self.assertIn("Tracing execve events", terminal_output)
+        self.assertIn("Trace summary: events seen=1", terminal_output)
+        self.assertNotIn("TIME", terminal_output)
+        self.assertNotIn("/usr/bin/python", terminal_output)
+
+    def test_unwritable_output_fails_before_loading_bpf(self):
+        bcc = MagicMock()
+        output = io.StringIO()
+
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = os.path.join(directory, "missing", "events.log")
+            with patch("kernelguard.controller._is_root", return_value=True):
+                with patch(
+                    "kernelguard.controller.importlib.import_module",
+                    return_value=bcc,
+                ):
+                    with contextlib.redirect_stderr(output):
+                        exit_code = main(["trace", "--output", output_path])
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("Could not open output file", output.getvalue())
+        bcc.BPF.assert_not_called()
 
 
 if __name__ == "__main__":

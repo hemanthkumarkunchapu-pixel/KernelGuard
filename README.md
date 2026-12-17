@@ -92,6 +92,15 @@ The planned architecture separates **Policy & Lifecycle Management (User Space)*
 - [ ] systemd packaging (planned)
 - [ ] Colored alerts (planned)
 
+### Trace usage
+
+```sh
+sudo python3 -m kernelguard trace [--output FILE] [--quiet]
+```
+
+`--output FILE` appends event lines to a file, and `--quiet` suppresses event
+lines in the terminal while keeping the startup message and summary.
+
 ## Development Roadmap
 
 **Current status:** Week 1 provides `execve` tracing and the `trace`/`doctor` CLI commands.

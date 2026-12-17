@@ -11,7 +11,17 @@ def create_parser() -> argparse.ArgumentParser:
         description="Observe execve calls from the Linux kernel.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("trace", help="trace execve events")
+    trace_parser = commands.add_parser("trace", help="trace execve events")
+    trace_parser.add_argument(
+        "--output",
+        metavar="FILE",
+        help="append event lines to FILE",
+    )
+    trace_parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="do not print event lines to the terminal",
+    )
     commands.add_parser("doctor", help="check the environment")
     return parser
 
@@ -20,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     args = create_parser().parse_args(argv)
     if args.command == "trace":
         try:
-            run_trace()
+            run_trace(output=args.output, quiet=args.quiet)
             return 0
         except TraceError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)

@@ -12,6 +12,13 @@ class CliTests(unittest.TestCase):
         args = create_parser().parse_args(["trace"])
         self.assertEqual(args.command, "trace")
 
+    def test_trace_command_parses_output_and_quiet_options(self):
+        args = create_parser().parse_args(
+            ["trace", "--output", "events.log", "--quiet"]
+        )
+        self.assertEqual(args.output, "events.log")
+        self.assertTrue(args.quiet)
+
     def test_doctor_command_parses(self):
         args = create_parser().parse_args(["doctor"])
         self.assertEqual(args.command, "doctor")
