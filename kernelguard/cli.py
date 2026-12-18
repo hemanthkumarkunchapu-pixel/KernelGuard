@@ -22,6 +22,12 @@ def create_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="do not print event lines to the terminal",
     )
+    trace_parser.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="event output format",
+    )
     commands.add_parser("doctor", help="check the environment")
     return parser
 
@@ -30,7 +36,11 @@ def main(argv: list[str] | None = None) -> int:
     args = create_parser().parse_args(argv)
     if args.command == "trace":
         try:
-            run_trace(output=args.output, quiet=args.quiet)
+            run_trace(
+                output=args.output,
+                quiet=args.quiet,
+                output_format=args.format,
+            )
             return 0
         except TraceError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)

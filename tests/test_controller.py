@@ -8,7 +8,13 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from kernelguard.cli import main
-from kernelguard.controller import ExecEvent, TraceError, format_event, run_trace
+from kernelguard.controller import (
+    ExecEvent,
+    TraceError,
+    format_event,
+    format_event_json,
+    run_trace,
+)
 
 
 class EventFormatterTests(unittest.TestCase):
@@ -22,6 +28,23 @@ class EventFormatterTests(unittest.TestCase):
         self.assertEqual(
             formatted, "03:04:05.678 123 45 1000 python /usr/bin/python"
         )
+
+    def test_json_formatter_emits_expected_fields_and_timestamp(self):
+        timestamp = datetime.datetime(2025, 1, 2, 3, 4, 5, 678901)
+
+        formatted = format_event_json(
+            timestamp, 123, 45, 1000, "python", "/usr/bin/python"
+        )
+
+        import json
+
+        event = json.loads(formatted)
+        self.assertEqual(
+            set(event), {"timestamp", "pid", "ppid", "uid", "comm", "filename"}
+        )
+        self.assertEqual(event["timestamp"], "2025-01-02T03:04:05.678")
+        self.assertEqual(event["pid"], 123)
+        self.assertEqual(event["filename"], "/usr/bin/python")
 
 
 class TraceErrorTests(unittest.TestCase):
@@ -130,6 +153,91 @@ class TraceErrorTests(unittest.TestCase):
         self.assertIn("123 45 1000 python /usr/bin/python", contents)
         self.assertIn(f"Output file: {output_path}", output.getvalue())
         self.assertIn(f"output={output_path}", output.getvalue())
+
+    def test_json_output_emits_jsonl_without_text_header(self):
+        bcc = MagicMock()
+        bpf = bcc.BPF.return_value
+        event = ExecEvent()
+        event.pid = 123
+        event.ppid = 45
+        event.uid = 1000
+        event.comm = b"python"
+        event.filename = b"/usr/bin/python"
+
+        def open_perf_buffer(callback, lost_cb):
+            callback(0, ctypes.pointer(event), ctypes.sizeof(event))
+
+        bpf["events"].open_perf_buffer.side_effect = open_perf_buffer
+        bpf.perf_buffer_poll.side_effect = KeyboardInterrupt
+        terminal_output = io.StringIO()
+
+        with patch("kernelguard.controller._is_root", return_value=True):
+            with patch(
+                "kernelguard.controller.importlib.import_module",
+                return_value=bcc,
+            ):
+                with contextlib.redirect_stdout(terminal_output):
+                    run_trace(output_format="json")
+
+        lines = terminal_output.getvalue().splitlines()
+        json_lines = [line for line in lines if line.startswith("{")]
+
+        self.assertEqual(len(json_lines), 1)
+        import json
+
+        event_data = json.loads(json_lines[0])
+        self.assertEqual(
+            set(event_data),
+            {"timestamp", "pid", "ppid", "uid", "comm", "filename"},
+        )
+        self.assertEqual(event_data["pid"], 123)
+        self.assertEqual(event_data["filename"], "/usr/bin/python")
+        self.assertNotIn("TIME", terminal_output.getvalue())
+
+    def test_json_output_skips_header_and_writes_jsonl_to_file(self):
+        bcc = MagicMock()
+        bpf = bcc.BPF.return_value
+        event = ExecEvent()
+        event.pid = 123
+        event.ppid = 45
+        event.uid = 1000
+        event.comm = b"python"
+        event.filename = b"/usr/bin/python"
+
+        def open_perf_buffer(callback, lost_cb):
+            callback(0, ctypes.pointer(event), ctypes.sizeof(event))
+
+        bpf["events"].open_perf_buffer.side_effect = open_perf_buffer
+        bpf.perf_buffer_poll.side_effect = KeyboardInterrupt
+        terminal_output = io.StringIO()
+
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = os.path.join(directory, "events.jsonl")
+            with patch("kernelguard.controller._is_root", return_value=True):
+                with patch(
+                    "kernelguard.controller.importlib.import_module",
+                    return_value=bcc,
+                ):
+                    with contextlib.redirect_stdout(terminal_output):
+                        run_trace(
+                            output=output_path,
+                            quiet=True,
+                            output_format="json",
+                        )
+
+            with open(output_path, encoding="utf-8") as event_file:
+                lines = event_file.read().splitlines()
+
+        import json
+
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(
+            set(json.loads(lines[0])),
+            {"timestamp", "pid", "ppid", "uid", "comm", "filename"},
+        )
+        self.assertNotIn("TIME", terminal_output.getvalue())
+        self.assertNotIn("/usr/bin/python", terminal_output.getvalue())
+        self.assertIn("Trace summary: events seen=1", terminal_output.getvalue())
 
     def test_quiet_suppresses_events_but_prints_summary(self):
         bcc = MagicMock()

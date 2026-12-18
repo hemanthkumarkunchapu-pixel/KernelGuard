@@ -14,10 +14,32 @@ class CliTests(unittest.TestCase):
 
     def test_trace_command_parses_output_and_quiet_options(self):
         args = create_parser().parse_args(
-            ["trace", "--output", "events.log", "--quiet"]
+            ["trace", "--output", "events.log", "--quiet", "--format", "json"]
         )
         self.assertEqual(args.output, "events.log")
         self.assertTrue(args.quiet)
+        self.assertEqual(args.format, "json")
+
+    def test_trace_format_defaults_to_text(self):
+        args = create_parser().parse_args(["trace"])
+        self.assertEqual(args.format, "text")
+
+    @patch("kernelguard.cli.run_trace")
+    def test_trace_passes_json_format_to_controller(self, run_trace):
+        exit_code = main(["trace", "--format", "json"])
+
+        self.assertEqual(exit_code, 0)
+        run_trace.assert_called_once_with(
+            output=None,
+            quiet=False,
+            output_format="json",
+        )
+
+    def test_invalid_trace_format_is_rejected(self):
+        with self.assertRaises(SystemExit) as raised:
+            create_parser().parse_args(["trace", "--format", "yaml"])
+
+        self.assertEqual(raised.exception.code, 2)
 
     def test_doctor_command_parses(self):
         args = create_parser().parse_args(["doctor"])

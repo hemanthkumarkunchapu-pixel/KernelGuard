@@ -17,11 +17,11 @@ TRACEPOINT_PROBE(syscalls, sys_enter_execve)
     struct task_struct *task;
     struct task_struct *parent = NULL;
 
-    event.pid = bpf_get_current_pid_tgid() >> 32;
+    event.pid = (u32)(bpf_get_current_pid_tgid() >> 32);
     task = (struct task_struct *)bpf_get_current_task();
     bpf_probe_read(&parent, sizeof(parent), &task->real_parent);
     bpf_probe_read(&event.ppid, sizeof(event.ppid), &parent->tgid);
-    event.uid = bpf_get_current_uid_gid() & 0xFFFFFFFF;
+    event.uid = (u32)bpf_get_current_uid_gid();
     bpf_get_current_comm(&event.comm, sizeof(event.comm));
     bpf_probe_read(&event.filename, sizeof(event.filename), args->filename);
     events.perf_submit(args, &event, sizeof(event));

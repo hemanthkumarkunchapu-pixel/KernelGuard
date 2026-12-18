@@ -1,5 +1,6 @@
 import ctypes
 import importlib
+import json
 import os
 import time
 from datetime import datetime
@@ -38,6 +39,26 @@ def format_event(
     return f"{event_time} {pid} {ppid} {uid} {comm} {filename}"
 
 
+def format_event_json(
+    timestamp: datetime,
+    pid: int,
+    ppid: int,
+    uid: int,
+    comm: str,
+    filename: str,
+) -> str:
+    return json.dumps(
+        {
+            "timestamp": timestamp.isoformat(timespec="milliseconds"),
+            "pid": pid,
+            "ppid": ppid,
+            "uid": uid,
+            "comm": comm,
+            "filename": filename,
+        }
+    )
+
+
 def _is_root() -> bool:
     try:
         return os.geteuid() == 0
@@ -45,7 +66,11 @@ def _is_root() -> bool:
         return False
 
 
-def run_trace(output: str | None = None, quiet: bool = False) -> None:
+def run_trace(
+    output: str | None = None,
+    quiet: bool = False,
+    output_format: str = "text",
+) -> None:
     output_file: TextIO | None = None
     if output is not None:
         try:
@@ -57,7 +82,7 @@ def run_trace(output: str | None = None, quiet: bool = False) -> None:
             ) from exc
         print(f"Output file: {output}", flush=True)
     try:
-        _run_trace(output_file, output, quiet)
+        _run_trace(output_file, output, quiet, output_format)
     finally:
         if output_file is not None:
             output_file.close()
@@ -67,6 +92,7 @@ def _run_trace(
     output_file: TextIO | None,
     output: str | None,
     quiet: bool,
+    output_format: str,
 ) -> None:
     if not _is_root():
         raise TraceError(
@@ -122,8 +148,9 @@ def _run_trace(
         comm = event.comm.decode("utf-8", errors="replace")
         filename = event.filename.decode("utf-8", errors="replace")
         event_count += 1
+        formatter = format_event_json if output_format == "json" else format_event
         emit_line(
-            format_event(
+            formatter(
                 datetime.now(),
                 event.pid,
                 event.ppid,
@@ -140,7 +167,8 @@ def _run_trace(
     try:
         bpf["events"].open_perf_buffer(handle_event, lost_cb=handle_lost)
         print("Tracing execve events; press Ctrl-C to stop.", flush=True)
-        emit_line(EVENT_HEADER)
+        if output_format == "text":
+            emit_line(EVENT_HEADER)
         try:
             while True:
                 bpf.perf_buffer_poll()
