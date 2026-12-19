@@ -32,13 +32,13 @@ python -m pip install -e .
 Check the environment before tracing. `doctor` reports Linux, kernel version, root, BCC import, and whether BTF data or kernel headers are present:
 
 ```sh
-sudo .venv/bin/kernelguard doctor
+sudo python3 -m kernelguard doctor
 ```
 
 Start tracing `execve` events and stop with Ctrl-C:
 
 ```sh
-sudo .venv/bin/kernelguard trace
+sudo python3 -m kernelguard trace
 ```
 
 When stopped with Ctrl-C, the tracer prints the number of events seen and lost and the elapsed runtime. For example:
@@ -56,7 +56,7 @@ The `trace` command accepts these options:
 For example, append JSON event lines to a file without printing the event lines in the terminal:
 
 ```sh
-sudo .venv/bin/kernelguard trace --output events.jsonl --quiet --format json
+sudo python3 -m kernelguard trace --output events.jsonl --quiet --format json
 ```
 
 ## Status
