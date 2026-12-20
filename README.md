@@ -7,25 +7,19 @@ KernelGuard is a Linux command-line tool that uses eBPF and BCC to observe proce
 - Linux, including WSL2 running Ubuntu. Run the commands inside Ubuntu/WSL, not in Windows PowerShell.
 - Root access to run the tracer.
 - BCC and its Python bindings installed from Ubuntu system packages.
-- Kernel BTF data or matching kernel headers for BCC to compile the eBPF program.
+- Kernel BTF at `/sys/kernel/btf/vmlinux` is sufficient for BCC to compile the eBPF program; `doctor` checks this.
 - Python 3.10 or newer.
 
 ## Install
 
-On Ubuntu or WSL2 Ubuntu, install BCC and the headers for the running kernel:
+On Ubuntu or WSL2 Ubuntu, install BCC and its Python bindings:
 
 ```sh
 sudo apt update
-sudo apt install bpfcc-tools python3-bpfcc linux-headers-$(uname -r) python3-venv
+sudo apt install bpfcc-tools python3-bpfcc
 ```
 
-From the KernelGuard project directory, create a virtual environment that can also see Ubuntu's system-installed BCC bindings, then install KernelGuard:
-
-```sh
-python3 -m venv --system-site-packages .venv
-. .venv/bin/activate
-python -m pip install -e .
-```
+Kernel BTF at `/sys/kernel/btf/vmlinux` is enough; `doctor` checks for it. Run commands from the KernelGuard project directory with `sudo python3 -m kernelguard ...`.
 
 ## Usage
 
@@ -41,10 +35,10 @@ Start tracing `execve` and `tcp_connect` events and stop with Ctrl-C:
 sudo python3 -m kernelguard trace
 ```
 
-When stopped with Ctrl-C, the tracer prints the number of events seen and lost, the count for each event type, and the elapsed runtime. For example:
+When stopped with Ctrl-C, the tracer prints the number of events seen and lost, the count for each event type, the elapsed runtime, and parse errors. For example:
 
 ```text
-Trace summary: events seen=13, events lost=0, execve=9, connect=4, runtime=32.654s
+Trace summary: events seen=6, events lost=0, execve=5, connect=1, runtime=66.006s, parse_errors=0
 ```
 
 The `trace` command accepts these options:
