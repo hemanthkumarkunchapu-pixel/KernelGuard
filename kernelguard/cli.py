@@ -8,10 +8,12 @@ from kernelguard.env_check import check_environment
 def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kernelguard",
-        description="Observe execve calls from the Linux kernel.",
+        description="Observe execve and tcp_connect calls from the Linux kernel.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    trace_parser = commands.add_parser("trace", help="trace execve events")
+    trace_parser = commands.add_parser(
+        "trace", help="trace execve and tcp_connect events"
+    )
     trace_parser.add_argument(
         "--output",
         metavar="FILE",

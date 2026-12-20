@@ -1,6 +1,6 @@
 # KernelGuard
 
-KernelGuard is a Linux command-line tool that uses eBPF and BCC to observe process execution. Today it records Linux `execve` events, including the process ID, parent process ID, user ID, command name, and filename passed to `execve`. Its `doctor` command checks whether the environment has the prerequisites for tracing.
+KernelGuard is a Linux command-line tool that uses eBPF and BCC to observe process execution and TCP connection attempts. It records Linux `execve` events, including the process ID, parent process ID, user ID, command name, and filename passed to `execve`, and `tcp_connect` events with the process ID, user ID, command name, address family, destination address, and destination port. Its `doctor` command checks whether the environment has the prerequisites for tracing.
 
 ## Requirements
 
@@ -35,16 +35,16 @@ Check the environment before tracing. `doctor` reports Linux, kernel version, ro
 sudo python3 -m kernelguard doctor
 ```
 
-Start tracing `execve` events and stop with Ctrl-C:
+Start tracing `execve` and `tcp_connect` events and stop with Ctrl-C:
 
 ```sh
 sudo python3 -m kernelguard trace
 ```
 
-When stopped with Ctrl-C, the tracer prints the number of events seen and lost and the elapsed runtime. For example:
+When stopped with Ctrl-C, the tracer prints the number of events seen and lost, the count for each event type, and the elapsed runtime. For example:
 
 ```text
-Trace summary: events seen=13, events lost=0, runtime=32.654s
+Trace summary: events seen=13, events lost=0, execve=9, connect=4, runtime=32.654s
 ```
 
 The `trace` command accepts these options:
@@ -61,6 +61,6 @@ sudo python3 -m kernelguard trace --output events.jsonl --quiet --format json
 
 ## Status
 
-Only `execve` logging works today. `tcp_connect`, `vfs_write`, PID filtering, blocking, and policies are planned and are not implemented.
+`execve` and `tcp_connect` logging work today. `vfs_write`, PID filtering, blocking, and policies are planned and are not implemented.
 
 For a description of the current components and event flow, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

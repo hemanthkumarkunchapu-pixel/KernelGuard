@@ -1,5 +1,11 @@
 # Changelog
 
+## tcp_connect logging
+
+- Added IPv4 and IPv6 `tcp_connect` event logging alongside `execve`.
+- Added event names to text and JSON output, plus per-event counts in the Ctrl-C summary.
+- Updated the documented status; `vfs_write`, PID filtering, blocking, and policies remain planned.
+
 ## Week 1
 
 - Added the initial Python package, command-line interface, and eBPF program for `execve` event tracing.
