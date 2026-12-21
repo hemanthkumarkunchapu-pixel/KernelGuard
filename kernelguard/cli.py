@@ -8,11 +8,14 @@ from kernelguard.env_check import check_environment
 def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kernelguard",
-        description="Observe execve and tcp_connect calls from the Linux kernel.",
+        description=(
+            "Observe execve, tcp_connect, and vfs_write events from the Linux "
+            "kernel."
+        ),
     )
     commands = parser.add_subparsers(dest="command", required=True)
     trace_parser = commands.add_parser(
-        "trace", help="trace execve and tcp_connect events"
+        "trace", help="trace execve, tcp_connect, and vfs_write events"
     )
     trace_parser.add_argument(
         "--output",
@@ -23,6 +26,11 @@ def create_parser() -> argparse.ArgumentParser:
         "--quiet",
         action="store_true",
         help="do not print event lines to the terminal",
+    )
+    trace_parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="print the constants substituted into the BPF source",
     )
     trace_parser.add_argument(
         "--format",
@@ -42,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
                 output=args.output,
                 quiet=args.quiet,
                 output_format=args.format,
+                debug=args.debug,
             )
             return 0
         except TraceError as exc:

@@ -6,18 +6,22 @@ import os
 import socket
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from kernelguard.cli import main
 from kernelguard.controller import (
     EVENT_CONNECT,
     EVENT_EXECVE,
+    EVENT_WRITE,
     EventRecord,
     TraceError,
     format_connect_event,
     format_connect_event_json,
     format_event,
     format_event_json,
+    format_write_event,
+    format_write_event_json,
     parse_event,
     run_trace,
 )
@@ -100,7 +104,18 @@ class EventFormatterTests(unittest.TestCase):
         self.assertEqual(parsed["destination_port"], 8443)
 
     def test_shared_layout_parses_each_event_type_at_its_full_size(self):
-        self.assertEqual(ctypes.sizeof(EventRecord), 320)
+        self.assertEqual(ctypes.sizeof(EventRecord), 336)
+        c_source = (
+            Path(__file__).parents[1]
+            / "kernelguard"
+            / "ebpf"
+            / "execve_trace.c"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "_Static_assert(sizeof(struct kernelguard_event) == "
+            f"{ctypes.sizeof(EventRecord)},",
+            c_source,
+        )
         wall_clock = datetime.datetime(2025, 1, 2, 3, 4, 5)
 
         exec_event = EventRecord()
@@ -193,8 +208,139 @@ class EventFormatterTests(unittest.TestCase):
         self.assertEqual(event["destination_address"], "2001:db8::1")
         self.assertEqual(event["destination_port"], 443)
 
+    def test_write_parser_decodes_path_byte_count_and_truncation(self):
+        event = EventRecord()
+        event.event_type = EVENT_WRITE
+        event.timestamp_ns = 1_000_000_000
+        event.pid = 123
+        event.uid = 1000
+        event.comm = b"python"
+        event.path_components = 3
+        filename = (
+            b"app.log\0"
+            + b"\0" * 24
+            + b"log\0"
+            + b"\0" * 28
+            + b"var\0"
+        )
+        ctypes.memmove(
+            ctypes.addressof(event) + EventRecord.filename.offset,
+            filename,
+            len(filename),
+        )
+        event.byte_count = 4096
+        event.truncated = 1
+
+        parsed = parse_event(
+            ctypes.pointer(event),
+            ctypes.sizeof(event),
+            datetime.datetime(2025, 1, 2, 3, 4, 5),
+            0,
+        )
+
+        self.assertEqual(parsed["event"], "write")
+        self.assertEqual(parsed["filename"], "/var/log/app.log")
+        self.assertEqual(parsed["byte_count"], 4096)
+        self.assertTrue(parsed["truncated"])
+
+    def test_write_parser_joins_component_slots_in_path_order(self):
+        event = EventRecord()
+        event.event_type = EVENT_WRITE
+        event.timestamp_ns = 0
+        event.path_components = 3
+        filename = (
+            b"app.log\0" + b"\0" * 24 + b"var\0" + b"\0" * 28 + b"log\0"
+        )
+        ctypes.memmove(
+            ctypes.addressof(event) + EventRecord.filename.offset,
+            filename,
+            len(filename),
+        )
+
+        parsed = parse_event(
+            ctypes.pointer(event),
+            ctypes.sizeof(event),
+            datetime.datetime(2025, 1, 2, 3, 4, 5),
+            0,
+        )
+
+        self.assertEqual(parsed["filename"], "/log/var/app.log")
+        self.assertFalse(parsed["truncated"])
+
+    def test_write_parser_ignores_empty_component_slots(self):
+        event = EventRecord()
+        event.event_type = EVENT_WRITE
+        event.timestamp_ns = 0
+        event.path_components = 3
+        filename = bytearray(256)
+        filename[:32] = b"leaf\0" + b"\0" * 27
+        filename[64:96] = b"root\0" + b"\0" * 27
+        ctypes.memmove(
+            ctypes.addressof(event) + EventRecord.filename.offset,
+            bytes(filename),
+            len(filename),
+        )
+
+        parsed = parse_event(
+            ctypes.pointer(event),
+            ctypes.sizeof(event),
+            datetime.datetime(2025, 1, 2, 3, 4, 5),
+            0,
+        )
+
+        self.assertEqual(parsed["filename"], "/root/leaf")
+
+    def test_write_parser_preserves_base_name_fallback_format(self):
+        event = EventRecord()
+        event.event_type = EVENT_WRITE
+        event.timestamp_ns = 0
+        event.filename = b"app.log"
+        event.truncated = 1
+
+        parsed = parse_event(
+            ctypes.pointer(event),
+            ctypes.sizeof(event),
+            datetime.datetime(2025, 1, 2, 3, 4, 5),
+            0,
+        )
+
+        self.assertEqual(parsed["filename"], "app.log")
+        self.assertTrue(parsed["truncated"])
+
+    def test_write_formatters_include_event_details_and_truncation(self):
+        timestamp = datetime.datetime(2025, 1, 2, 3, 4, 5, 678901)
+
+        formatted = format_write_event(
+            timestamp, 123, 1000, "python", "/var/log/app.log", 4096, True
+        )
+        formatted_json = format_write_event_json(
+            timestamp, 123, 1000, "python", "/var/log/app.log", 4096, True
+        )
+
+        self.assertEqual(
+            formatted,
+            "03:04:05.678 write 123 - 1000 python /var/log/app.log "
+            "bytes=4096 truncated=true",
+        )
+        import json
+
+        event = json.loads(formatted_json)
+        self.assertEqual(event["event"], "write")
+        self.assertEqual(event["filename"], "/var/log/app.log")
+        self.assertEqual(event["byte_count"], 4096)
+        self.assertTrue(event["truncated"])
+
 
 class TraceErrorTests(unittest.TestCase):
+    def setUp(self):
+        if not hasattr(os, "major"):
+            major = patch.object(os, "major", lambda device: 8, create=True)
+            minor = patch.object(os, "minor", lambda device: 1, create=True)
+            major.start()
+            minor.start()
+            self.addCleanup(major.stop)
+            self.addCleanup(minor.stop)
+
     def test_rejects_non_root(self):
         with patch("kernelguard.controller._is_root", return_value=False):
             with self.assertRaises(TraceError) as raised:
@@ -241,7 +387,7 @@ class TraceErrorTests(unittest.TestCase):
         bpf = bcc.BPF.return_value
         bpf.perf_buffer_poll.side_effect = KeyboardInterrupt
         bpf["events"].open_perf_buffer.side_effect = (
-            lambda callback, lost_cb: lost_cb(0, 7)
+            lambda callback, lost_cb: lost_cb(7)
         )
         output = io.StringIO()
 
@@ -254,16 +400,92 @@ class TraceErrorTests(unittest.TestCase):
                     run_trace()
 
         bpf.cleanup.assert_called_once_with()
+        source = bcc.BPF.call_args.kwargs["text"]
+        self.assertIn(
+            f"#define KERNELGUARD_TRACER_TGID {os.getpid()}U",
+            source,
+        )
+        self.assertIn("#define KERNELGUARD_OUTPUT_INODE 0ULL", source)
+        self.assertIn("#define KERNELGUARD_OUTPUT_DEVICE 0ULL", source)
+        self.assertNotIn("@TRACER_TGID@", source)
         self.assertIn("TIME", output.getvalue())
         self.assertIn("Events lost: 7", output.getvalue())
         self.assertIn(
             "Trace summary: events seen=0, events lost=7, "
-            "execve=0, connect=0, runtime=",
+            "execve=0, connect=0, write=0, runtime=",
             output.getvalue(),
         )
-        self.assertIn("execve=0, connect=0", output.getvalue())
+        self.assertIn("execve=0, connect=0, write=0", output.getvalue())
         self.assertIn("parse_errors=0", output.getvalue())
         bpf["events"].open_perf_buffer.assert_called_once()
+
+    def test_ctrl_c_inside_event_callback_cleans_up_and_prints_summary(self):
+        bcc = MagicMock()
+        bpf = bcc.BPF.return_value
+        bpf["events"].open_perf_buffer.side_effect = (
+            lambda callback, lost_cb: callback(0, None, 0)
+        )
+        bpf.perf_buffer_poll.side_effect = AssertionError(
+            "polling should stop after the callback receives Ctrl-C"
+        )
+        output = io.StringIO()
+
+        with patch("kernelguard.controller._is_root", return_value=True):
+            with patch(
+                "kernelguard.controller.parse_event",
+                side_effect=KeyboardInterrupt,
+            ):
+                with patch(
+                    "kernelguard.controller.importlib.import_module",
+                    return_value=bcc,
+                ):
+                    with contextlib.redirect_stdout(output):
+                        run_trace()
+
+        bpf.cleanup.assert_called_once_with()
+        self.assertIn("Trace summary: events seen=0", output.getvalue())
+        self.assertIn("parse_errors=0", output.getvalue())
+
+    def test_ctrl_c_inside_write_formatter_cleans_up_and_prints_summary(self):
+        bcc = MagicMock()
+        bpf = bcc.BPF.return_value
+        event = {
+            "event": "write",
+            "timestamp": datetime.datetime(2025, 1, 2, 3, 4, 5),
+            "pid": 123,
+            "uid": 1000,
+            "comm": "python",
+            "filename": "/tmp/output.txt",
+            "byte_count": 1,
+            "truncated": False,
+        }
+        bpf["events"].open_perf_buffer.side_effect = (
+            lambda callback, lost_cb: callback(0, None, 1)
+        )
+        bpf.perf_buffer_poll.side_effect = AssertionError(
+            "polling should stop after the callback receives Ctrl-C"
+        )
+        output = io.StringIO()
+
+        with patch("kernelguard.controller._is_root", return_value=True):
+            with patch(
+                "kernelguard.controller.parse_event",
+                return_value=event,
+            ):
+                with patch(
+                    "kernelguard.controller.format_write_event_json",
+                    side_effect=KeyboardInterrupt,
+                ):
+                    with patch(
+                        "kernelguard.controller.importlib.import_module",
+                        return_value=bcc,
+                    ):
+                        with contextlib.redirect_stdout(output):
+                            run_trace(output_format="json")
+
+        bpf.cleanup.assert_called_once_with()
+        self.assertIn("Trace summary: events seen=1", output.getvalue())
+        self.assertIn("write=1", output.getvalue())
 
     def test_short_event_increments_parse_errors_without_raising(self):
         bcc = MagicMock()
@@ -290,7 +512,7 @@ class TraceErrorTests(unittest.TestCase):
         self.assertIn("parse_errors=1", output.getvalue())
         self.assertNotIn("Traceback", output.getvalue())
 
-    def test_summary_counts_both_event_types(self):
+    def test_summary_counts_all_event_types(self):
         bcc = MagicMock()
         bpf = bcc.BPF.return_value
         exec_event = EventRecord()
@@ -312,13 +534,22 @@ class TraceErrorTests(unittest.TestCase):
         connect_event.destination[:4] = socket.inet_pton(
             socket.AF_INET, "203.0.113.7"
         )
+        write_event = EventRecord()
+        write_event.event_type = EVENT_WRITE
+        write_event.timestamp_ns = 0
+        write_event.pid = 789
+        write_event.uid = 1000
+        write_event.comm = b"python"
+        write_event.filename = b"/tmp/output.txt"
+        write_event.byte_count = 512
 
         def open_perf_buffer(callback, lost_cb):
             callback(0, ctypes.pointer(exec_event), ctypes.sizeof(exec_event))
             callback(
                 0, ctypes.pointer(connect_event), ctypes.sizeof(connect_event)
             )
-            lost_cb(0, 2)
+            callback(0, ctypes.pointer(write_event), ctypes.sizeof(write_event))
+            lost_cb(2)
 
         bpf["events"].open_perf_buffer.side_effect = open_perf_buffer
         bpf.perf_buffer_poll.side_effect = KeyboardInterrupt
@@ -340,7 +571,12 @@ class TraceErrorTests(unittest.TestCase):
             output.getvalue(),
         )
         self.assertIn(
-            "Trace summary: events seen=2, events lost=2, execve=1, connect=1, runtime=",
+            "write 789 - 1000 python /tmp/output.txt bytes=512",
+            output.getvalue(),
+        )
+        self.assertIn(
+            "Trace summary: events seen=3, events lost=2, execve=1, "
+            "connect=1, write=1, runtime=",
             output.getvalue(),
         )
 
@@ -384,6 +620,123 @@ class TraceErrorTests(unittest.TestCase):
         self.assertIn("123 45 1000 python /usr/bin/python", contents)
         self.assertIn(f"Output file: {output_path}", output.getvalue())
         self.assertIn(f"output={output_path}", output.getvalue())
+
+    def test_output_file_identity_is_substituted_into_bpf_source(self):
+        bcc = MagicMock()
+        bpf = bcc.BPF.return_value
+        bpf.perf_buffer_poll.side_effect = KeyboardInterrupt
+        output = io.StringIO()
+        debug_output = io.StringIO()
+        fstat_results = []
+        real_fstat = os.fstat
+
+        def capture_fstat(file_descriptor):
+            result = real_fstat(file_descriptor)
+            fstat_results.append((file_descriptor, result))
+            return result
+
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = os.path.join(directory, "events.log")
+            with patch("kernelguard.controller._is_root", return_value=True):
+                with patch(
+                    "kernelguard.controller.os.fstat",
+                    side_effect=capture_fstat,
+                ) as fstat:
+                    with patch(
+                        "kernelguard.controller.importlib.import_module",
+                        return_value=bcc,
+                    ):
+                        with contextlib.redirect_stdout(output):
+                            with contextlib.redirect_stderr(debug_output):
+                                run_trace(output=output_path, debug=True)
+
+            self.assertEqual(fstat.call_count, 1)
+            self.assertEqual(len(fstat_results), 1)
+            file_descriptor, output_stat = fstat_results[0]
+            self.assertGreater(file_descriptor, 0)
+            source = bcc.BPF.call_args.kwargs["text"]
+
+        self.assertIn(
+            f"#define KERNELGUARD_OUTPUT_INODE {output_stat.st_ino}ULL",
+            source,
+        )
+        self.assertIn(
+            "#define KERNELGUARD_OUTPUT_DEVICE "
+            f"{(os.major(output_stat.st_dev) << 20) | os.minor(output_stat.st_dev)}ULL",
+            source,
+        )
+        self.assertIn(
+            f"#define KERNELGUARD_TRACER_TGID {os.getpid()}U",
+            source,
+        )
+        self.assertIn(
+            f"#define KERNELGUARD_TRACER_TGID {os.getpid()}U",
+            debug_output.getvalue(),
+        )
+        self.assertIn(
+            f"#define KERNELGUARD_OUTPUT_INODE {output_stat.st_ino}ULL",
+            debug_output.getvalue(),
+        )
+        self.assertIn(
+            "#define KERNELGUARD_OUTPUT_DEVICE "
+            f"{(os.major(output_stat.st_dev) << 20) | os.minor(output_stat.st_dev)}ULL",
+            debug_output.getvalue(),
+        )
+
+    def test_self_write_event_is_skipped_but_other_pid_is_written(self):
+        bcc = MagicMock()
+        bpf = bcc.BPF.return_value
+        terminal_output = io.StringIO()
+
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = os.path.join(directory, "trace_out.jsonl")
+            self_event = EventRecord()
+            self_event.event_type = EVENT_WRITE
+            self_event.timestamp_ns = 0
+            self_event.pid = os.getpid()
+            self_event.uid = 1000
+            self_event.comm = b"python"
+            self_event.filename = os.fsencode(output_path)
+            self_event.byte_count = 1024
+
+            other_event = EventRecord()
+            other_event.event_type = EVENT_WRITE
+            other_event.timestamp_ns = 0
+            other_event.pid = os.getpid() + 1
+            other_event.uid = 1000
+            other_event.comm = b"python"
+            other_event.filename = b"/tmp/other.txt"
+            other_event.byte_count = 12
+
+            def open_perf_buffer(callback, lost_cb):
+                callback(0, ctypes.pointer(self_event), ctypes.sizeof(self_event))
+                callback(0, ctypes.pointer(other_event), ctypes.sizeof(other_event))
+
+            bpf["events"].open_perf_buffer.side_effect = open_perf_buffer
+            bpf.perf_buffer_poll.side_effect = KeyboardInterrupt
+
+            with patch("kernelguard.controller._is_root", return_value=True):
+                with patch(
+                    "kernelguard.controller.importlib.import_module",
+                    return_value=bcc,
+                ):
+                    with contextlib.redirect_stdout(terminal_output):
+                        run_trace(
+                            output=output_path,
+                            quiet=True,
+                            output_format="json",
+                        )
+
+            with open(output_path, encoding="utf-8") as event_file:
+                lines = event_file.read().splitlines()
+
+        self.assertEqual(len(lines), 1)
+        self.assertIn('"pid": %d' % (os.getpid() + 1), lines[0])
+        self.assertIn('"filename": "/tmp/other.txt"', lines[0])
+        self.assertNotIn("trace_out.jsonl", "\n".join(lines))
+        self.assertIn("Trace summary: events seen=1", terminal_output.getvalue())
+        self.assertIn("write=1", terminal_output.getvalue())
+        self.assertIn("self_skipped=1", terminal_output.getvalue())
 
     def test_json_output_emits_jsonl_without_text_header(self):
         bcc = MagicMock()
@@ -503,7 +856,10 @@ class TraceErrorTests(unittest.TestCase):
                     run_trace(quiet=True)
 
         terminal_output = output.getvalue()
-        self.assertIn("Tracing execve and tcp_connect events", terminal_output)
+        self.assertIn(
+            "Tracing execve, tcp_connect, and vfs_write events",
+            terminal_output,
+        )
         self.assertIn("Trace summary: events seen=1", terminal_output)
         self.assertNotIn("TIME", terminal_output)
         self.assertNotIn("/usr/bin/python", terminal_output)

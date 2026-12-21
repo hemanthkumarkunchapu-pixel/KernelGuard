@@ -14,11 +14,20 @@ class CliTests(unittest.TestCase):
 
     def test_trace_command_parses_output_and_quiet_options(self):
         args = create_parser().parse_args(
-            ["trace", "--output", "events.log", "--quiet", "--format", "json"]
+            [
+                "trace",
+                "--output",
+                "events.log",
+                "--quiet",
+                "--format",
+                "json",
+                "--debug",
+            ]
         )
         self.assertEqual(args.output, "events.log")
         self.assertTrue(args.quiet)
         self.assertEqual(args.format, "json")
+        self.assertTrue(args.debug)
 
     def test_trace_format_defaults_to_text(self):
         args = create_parser().parse_args(["trace"])
@@ -33,6 +42,7 @@ class CliTests(unittest.TestCase):
             output=None,
             quiet=False,
             output_format="json",
+            debug=False,
         )
 
     def test_invalid_trace_format_is_rejected(self):

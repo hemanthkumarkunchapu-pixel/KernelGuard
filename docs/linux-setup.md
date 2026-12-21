@@ -47,11 +47,13 @@ sudo python3 -m kernelguard doctor
 Every check should report `PASS`. Then run the tracer:
 
 ```sh
-sudo python3 -m kernelguard trace [--output FILE] [--quiet]
+sudo python3 -m kernelguard trace [--output FILE] [--quiet] [--debug]
 ```
 
 `--output FILE` appends event lines to a file, and `--quiet` suppresses event
 lines in the terminal while keeping the startup message and summary.
+`--debug` prints the tracer TGID and output file inode/device constants passed
+to the BPF compiler.
 
 Press `Ctrl-C` to stop tracing.
 

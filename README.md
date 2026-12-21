@@ -1,6 +1,6 @@
 # KernelGuard
 
-KernelGuard is a Linux command-line tool that uses eBPF and BCC to observe process execution and TCP connection attempts. It records Linux `execve` events, including the process ID, parent process ID, user ID, command name, and filename passed to `execve`, and `tcp_connect` events with the process ID, user ID, command name, address family, destination address, and destination port. Its `doctor` command checks whether the environment has the prerequisites for tracing.
+KernelGuard is a Linux command-line tool that uses eBPF and BCC to observe process execution, TCP connection attempts, and file writes. It records Linux `execve` events, including the process ID, parent process ID, user ID, command name, and filename passed to `execve`; `tcp_connect` events with the process ID, user ID, command name, address family, destination address, and destination port; and regular-file `vfs_write` events with the process ID, user ID, command name, file path, and byte count. Its `doctor` command checks whether the environment has the prerequisites for tracing.
 
 ## Requirements
 
@@ -29,17 +29,13 @@ Check the environment before tracing. `doctor` reports Linux, kernel version, ro
 sudo python3 -m kernelguard doctor
 ```
 
-Start tracing `execve` and `tcp_connect` events and stop with Ctrl-C:
+Start tracing `execve`, `tcp_connect`, and regular-file `vfs_write` events and stop with Ctrl-C:
 
 ```sh
 sudo python3 -m kernelguard trace
 ```
 
-When stopped with Ctrl-C, the tracer prints the number of events seen and lost, the count for each event type, the elapsed runtime, and parse errors. For example:
-
-```text
-Trace summary: events seen=6, events lost=0, execve=5, connect=1, runtime=66.006s, parse_errors=0
-```
+When stopped with Ctrl-C, the tracer prints the number of events seen and lost, the count for each event type, the elapsed runtime, and parse errors. Write events store up to eight dentry-name components in fixed 32-byte slots and include a `truncated` flag when the path is incomplete. If the kernel does not allow the tracer to read the dentry ancestry, it falls back to the file's base name and marks the path as truncated. The tracer skips zero-byte writes, non-regular files, and writes from its own process.
 
 The `trace` command accepts these options:
 
@@ -55,6 +51,6 @@ sudo python3 -m kernelguard trace --output events.jsonl --quiet --format json
 
 ## Status
 
-`execve` and `tcp_connect` logging work today. `vfs_write`, PID filtering, blocking, and policies are planned and are not implemented.
+`execve`, `tcp_connect`, and `vfs_write` logging work today. User-configurable PID filtering, blocking, and policies are planned and are not implemented.
 
 For a description of the current components and event flow, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

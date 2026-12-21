@@ -3,6 +3,7 @@ import importlib
 import json
 import os
 import socket
+import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -11,11 +12,16 @@ from typing import TextIO
 
 EVENT_EXECVE = 1
 EVENT_CONNECT = 2
+EVENT_WRITE = 3
+PATH_COMPONENTS = 8
+PATH_COMPONENT_SIZE = 32
+FILENAME_SIZE = 256
 
 
 class EventRecord(ctypes.Structure):
     _fields_ = [
         ("event_type", ctypes.c_uint32),
+        ("path_components", ctypes.c_uint32),
         ("timestamp_ns", ctypes.c_uint64),
         ("pid", ctypes.c_uint32),
         ("ppid", ctypes.c_uint32),
@@ -25,6 +31,9 @@ class EventRecord(ctypes.Structure):
         ("family", ctypes.c_uint16),
         ("destination_port_be", ctypes.c_uint16),
         ("destination", ctypes.c_uint8 * 16),
+        ("byte_count", ctypes.c_uint64),
+        ("truncated", ctypes.c_uint8),
+        ("tail_padding", ctypes.c_uint8 * 7),
     ]
 
 
@@ -114,6 +123,46 @@ def format_connect_event_json(
     )
 
 
+def format_write_event(
+    timestamp: datetime,
+    pid: int,
+    uid: int,
+    comm: str,
+    filename: str,
+    byte_count: int,
+    truncated: bool,
+) -> str:
+    event_time = f"{timestamp:%H:%M:%S}.{timestamp.microsecond // 1000:03d}"
+    suffix = " truncated=true" if truncated else ""
+    return (
+        f"{event_time} write {pid} - {uid} {comm} {filename} "
+        f"bytes={byte_count}{suffix}"
+    )
+
+
+def format_write_event_json(
+    timestamp: datetime,
+    pid: int,
+    uid: int,
+    comm: str,
+    filename: str,
+    byte_count: int,
+    truncated: bool,
+) -> str:
+    return json.dumps(
+        {
+            "timestamp": timestamp.isoformat(timespec="milliseconds"),
+            "event": "write",
+            "pid": pid,
+            "uid": uid,
+            "comm": comm,
+            "filename": filename,
+            "byte_count": byte_count,
+            "truncated": truncated,
+        }
+    )
+
+
 def parse_event(
     data,
     size: int,
@@ -157,6 +206,36 @@ def parse_event(
             "destination_port": socket.ntohs(event.destination_port_be),
         }
 
+    if event.event_type == EVENT_WRITE:
+        filename_bytes = ctypes.string_at(
+            ctypes.addressof(event) + EventRecord.filename.offset,
+            FILENAME_SIZE,
+        )
+        if event.path_components:
+            components = [
+                filename_bytes[i * PATH_COMPONENT_SIZE : (i + 1) * PATH_COMPONENT_SIZE]
+                .split(b"\0", 1)[0]
+                .decode("utf-8", errors="replace")
+                for i in range(min(event.path_components, PATH_COMPONENTS))
+            ]
+            filename = "/" + "/".join(
+                component for component in reversed(components) if component
+            )
+        else:
+            filename = filename_bytes.split(b"\0", 1)[0].decode(
+                "utf-8", errors="replace"
+            )
+        return {
+            "event": "write",
+            "timestamp": timestamp,
+            "pid": event.pid,
+            "uid": event.uid,
+            "comm": event.comm.decode("utf-8", errors="replace"),
+            "filename": filename,
+            "byte_count": event.byte_count,
+            "truncated": bool(event.truncated),
+        }
+
     raise ValueError(f"Unknown event type: {event.event_type}")
 
 
@@ -171,6 +250,7 @@ def run_trace(
     output: str | None = None,
     quiet: bool = False,
     output_format: str = "text",
+    debug: bool = False,
 ) -> None:
     output_file: TextIO | None = None
     if output is not None:
@@ -183,7 +263,7 @@ def run_trace(
             ) from exc
         print(f"Output file: {output}", flush=True)
     try:
-        _run_trace(output_file, output, quiet, output_format)
+        _run_trace(output_file, output, quiet, output_format, debug)
     finally:
         if output_file is not None:
             output_file.close()
@@ -194,6 +274,7 @@ def _run_trace(
     output: str | None,
     quiet: bool,
     output_format: str,
+    debug: bool,
 ) -> None:
     if not _is_root():
         raise TraceError(
@@ -211,8 +292,35 @@ def _run_trace(
         ) from exc
 
     program = Path(__file__).parent / "ebpf" / "execve_trace.c"
+    tracer_tgid = os.getpid()
+    output_inode = 0
+    output_device = 0
+    if output_file is not None:
+        try:
+            output_stat = os.fstat(output_file.fileno())
+        except OSError as exc:
+            raise TraceError(
+                f"Could not inspect output file '{output}': {exc}",
+                1,
+            ) from exc
+        output_inode = output_stat.st_ino
+        output_device = (os.major(output_stat.st_dev) << 20) | os.minor(
+            output_stat.st_dev
+        )
     try:
-        bpf = bcc.BPF(src_file=str(program))
+        source = program.read_text(encoding="utf-8")
+        for placeholder, value in (
+            ("@TRACER_TGID@", tracer_tgid),
+            ("@OUTPUT_INODE@", output_inode),
+            ("@OUTPUT_DEVICE@", output_device),
+        ):
+            source = source.replace(placeholder, str(value))
+        if debug:
+            print("BPF constants:", file=sys.stderr, flush=True)
+            for line in source.splitlines():
+                if line.startswith("#define KERNELGUARD_"):
+                    print(line, file=sys.stderr, flush=True)
+        bpf = bcc.BPF(text=source)
     except Exception as exc:
         lines = str(exc).strip().splitlines()
         details = "\n".join(
@@ -225,22 +333,28 @@ def _run_trace(
             4,
         ) from exc
 
-    event_counts = {"execve": 0, "connect": 0}
+    event_counts = {"execve": 0, "connect": 0, "write": 0}
+    self_skipped = 0
     lost_count = 0
     parse_errors = 0
+    output_basename = Path(output).name if output is not None else None
     started_at = time.monotonic()
     monotonic_origin_ns = time.monotonic_ns()
     wall_clock_origin = datetime.now()
     interrupted = False
 
-    try:
-        bpf.attach_kprobe(event="tcp_connect", fn_name="trace_tcp_connect")
-    except Exception as exc:
-        bpf.cleanup()
-        raise TraceError(
-            f"Could not attach tcp_connect kprobe: {exc}",
-            4,
-        ) from exc
+    for event_name, function_name in (
+        ("tcp_connect", "trace_tcp_connect"),
+        ("vfs_write", "trace_vfs_write"),
+    ):
+        try:
+            bpf.attach_kprobe(event=event_name, fn_name=function_name)
+        except Exception as exc:
+            bpf.cleanup()
+            raise TraceError(
+                f"Could not attach {event_name} kprobe: {exc}",
+                4,
+            ) from exc
 
     def emit_line(line: str) -> None:
         if output_file is not None:
@@ -256,13 +370,35 @@ def _run_trace(
             print(line, flush=True)
 
     def handle_event(cpu, data, size):
-        nonlocal parse_errors
+        nonlocal interrupted
+        if interrupted:
+            return
+        try:
+            process_event(cpu, data, size)
+        except KeyboardInterrupt:
+            interrupted = True
+
+    def process_event(cpu, data, size):
+        nonlocal parse_errors, self_skipped
         try:
             event = parse_event(
                 data, size, wall_clock_origin, monotonic_origin_ns
             )
         except ValueError:
             parse_errors += 1
+            return
+        is_tracer_event = event["pid"] == tracer_tgid
+        is_tracer_output_write = (
+            event["event"] == "write"
+            and is_tracer_event
+            and output_basename is not None
+            and event["filename"].endswith(output_basename)
+        )
+        if is_tracer_output_write:
+            self_skipped += 1
+            return
+        if is_tracer_event:
+            self_skipped += 1
             return
         event_counts[event["event"]] += 1
         if event["event"] == "execve":
@@ -277,7 +413,7 @@ def _run_trace(
                 event["comm"],
                 event["filename"],
             )
-        else:
+        elif event["event"] == "connect":
             formatter = (
                 format_connect_event_json
                 if output_format == "json"
@@ -292,25 +428,46 @@ def _run_trace(
                 event["destination_address"],
                 event["destination_port"],
             )
+        else:
+            formatter = (
+                format_write_event_json
+                if output_format == "json"
+                else format_write_event
+            )
+            line = formatter(
+                event["timestamp"],
+                event["pid"],
+                event["uid"],
+                event["comm"],
+                event["filename"],
+                event["byte_count"],
+                event["truncated"],
+            )
         emit_line(line)
 
-    def handle_lost(cpu, count):
-        nonlocal lost_count
-        lost_count += count
+    def handle_lost(count):
+        nonlocal interrupted, lost_count
+        if interrupted:
+            return
+        try:
+            lost_count += count
+        except KeyboardInterrupt:
+            interrupted = True
 
     try:
         bpf["events"].open_perf_buffer(handle_event, lost_cb=handle_lost)
         print(
-            "Tracing execve and tcp_connect events; press Ctrl-C to stop.",
+            "Tracing execve, tcp_connect, and vfs_write events; "
+            "press Ctrl-C to stop.",
             flush=True,
         )
         if output_format == "text":
             emit_line(EVENT_HEADER)
-        try:
-            while True:
+        while not interrupted:
+            try:
                 bpf.perf_buffer_poll()
-        except KeyboardInterrupt:
-            interrupted = True
+            except KeyboardInterrupt:
+                interrupted = True
     finally:
         try:
             bpf.cleanup()
@@ -323,8 +480,10 @@ def _run_trace(
                     f"events lost={lost_count}, "
                     f"execve={event_counts['execve']}, "
                     f"connect={event_counts['connect']}, "
+                    f"write={event_counts['write']}, "
                     f"runtime={runtime:.3f}s, "
-                    f"parse_errors={parse_errors}"
+                    f"parse_errors={parse_errors}, "
+                    f"self_skipped={self_skipped}"
                 )
                 if output is not None:
                     summary += f", output={output}"

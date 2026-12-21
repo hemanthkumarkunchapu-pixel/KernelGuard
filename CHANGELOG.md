@@ -1,10 +1,17 @@
 # Changelog
 
+## vfs_write logging
+
+- Added logging for regular-file `vfs_write` events, including the file path, byte count, and path-truncation status.
+- Added text and JSON output and Ctrl-C event counts for writes.
+- Skip zero-byte writes and the tracer's own process to reduce noise and avoid tracing `--output` writes.
+- Updated the documented status; configurable PID filtering, blocking, and policies remain planned.
+
 ## tcp_connect logging
 
 - Added IPv4 and IPv6 `tcp_connect` event logging alongside `execve`.
 - Added event names to text and JSON output, plus per-event counts in the Ctrl-C summary.
-- Updated the documented status; `vfs_write`, PID filtering, blocking, and policies remain planned.
+- Updated the documented status; configurable PID filtering, blocking, and policies remain planned.
 
 ## Week 1
 
