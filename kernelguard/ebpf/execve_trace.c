@@ -17,6 +17,7 @@ struct bpf_task_work { __u64 __opaque; } __attribute__((aligned(8)));
 #define PATH_COMPONENT_SIZE 32
 
 #define KG_TARGET_TGID @TARGET_TGID@
+#define KG_FOLLOW_CHILDREN @FOLLOW_CHILDREN@
 #define KERNELGUARD_TRACER_TGID @TRACER_TGID@U
 #define KERNELGUARD_OUTPUT_INODE @OUTPUT_INODE@ULL
 #define KERNELGUARD_OUTPUT_DEVICE @OUTPUT_DEVICE@ULL
@@ -42,6 +43,50 @@ _Static_assert(sizeof(struct kernelguard_event) == 336,
                "kernelguard_event size must match EventRecord");
 
 BPF_PERF_OUTPUT(events);
+BPF_HASH(target_pids, u32, u8, 32768);
+
+static inline int kernelguard_should_trace(void)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 current_tid = (u32)pid_tgid;
+
+    if (KG_TARGET_TGID == 0)
+        return 1;
+    if (KG_FOLLOW_CHILDREN)
+        return (u32)(pid_tgid >> 32) == KG_TARGET_TGID ||
+               target_pids.lookup(&current_tid) != NULL;
+    return (u32)(pid_tgid >> 32) == KG_TARGET_TGID;
+}
+
+TRACEPOINT_PROBE(sched, sched_process_fork)
+{
+    u32 parent_tid;
+    u32 child_tid;
+    u32 parent_tgid;
+    u8 tracked = 1;
+
+    if (!KG_FOLLOW_CHILDREN || KG_TARGET_TGID == 0)
+        return 0;
+
+    parent_tid = (u32)bpf_get_current_pid_tgid();
+    parent_tgid = (u32)(bpf_get_current_pid_tgid() >> 32);
+    if (parent_tgid != KG_TARGET_TGID &&
+        !target_pids.lookup(&parent_tid))
+        return 0;
+
+    child_tid = (u32)args->child_pid;
+    target_pids.update(&child_tid, &tracked);
+    return 0;
+}
+
+TRACEPOINT_PROBE(sched, sched_process_exit)
+{
+    u32 exiting_tid = (u32)bpf_get_current_pid_tgid();
+
+    if (KG_FOLLOW_CHILDREN)
+        target_pids.delete(&exiting_tid);
+    return 0;
+}
 
 TRACEPOINT_PROBE(syscalls, sys_enter_execve)
 {
@@ -49,8 +94,7 @@ TRACEPOINT_PROBE(syscalls, sys_enter_execve)
     struct task_struct *task;
     struct task_struct *parent = NULL;
 
-    if (KG_TARGET_TGID != 0 &&
-        (bpf_get_current_pid_tgid() >> 32) != KG_TARGET_TGID)
+    if (!kernelguard_should_trace())
         return 0;
 
     event.event_type = EVENT_EXECVE;
@@ -71,8 +115,7 @@ int trace_tcp_connect(struct pt_regs *ctx)
     struct sock *sk;
     struct kernelguard_event event;
 
-    if (KG_TARGET_TGID != 0 &&
-        (bpf_get_current_pid_tgid() >> 32) != KG_TARGET_TGID)
+    if (!kernelguard_should_trace())
         return 0;
 
     sk = (struct sock *)PT_REGS_PARM1(ctx);
@@ -118,8 +161,7 @@ int trace_vfs_write(struct pt_regs *ctx)
     int path_ok = 1;
     struct kernelguard_event event;
 
-    if (KG_TARGET_TGID != 0 &&
-        (bpf_get_current_pid_tgid() >> 32) != KG_TARGET_TGID)
+    if (!kernelguard_should_trace())
         return 0;
 
     file = (struct file *)PT_REGS_PARM1(ctx);

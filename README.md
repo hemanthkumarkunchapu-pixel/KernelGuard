@@ -41,6 +41,7 @@ The `trace` command accepts these options:
 
 - `--output FILE`: append event lines to a file.
 - `--pid PID`: trace only the specified positive process ID. The process must exist when tracing starts.
+- `--follow-children`: when used with `--pid`, also trace processes it spawns, recursively.
 - `--quiet`: suppress event lines in the terminal; startup and final summary messages remain.
 - `--format text|json`: choose text output (the default) or one JSON object per event line. JSON formatting applies to event lines.
 
@@ -50,8 +51,14 @@ For example, append JSON event lines to a file without printing the event lines 
 sudo python3 -m kernelguard trace --output events.jsonl --quiet --format json
 ```
 
+Trace a process and its descendants:
+
+```sh
+sudo python3 -m kernelguard trace --pid 1234 --follow-children
+```
+
 ## Status
 
-`execve`, `tcp_connect`, and `vfs_write` logging and single-PID filtering work today. Child processes are not followed yet. Blocking and policies are planned and are not implemented.
+`execve`, `tcp_connect`, and `vfs_write` logging and single-PID filtering work today. Optional child-process following is available with `--follow-children`. The tracer is currently observational: syscall blocking, policy enforcement, and cgroups integration are not implemented.
 
 For a description of the current components and event flow, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

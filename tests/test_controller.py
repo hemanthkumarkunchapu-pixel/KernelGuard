@@ -364,6 +364,12 @@ class TraceErrorTests(unittest.TestCase):
         self.assertIn("ERROR: Process with PID 987654 does not exist", output.getvalue())
         bcc.BPF.assert_not_called()
 
+    def test_follow_children_requires_pid(self):
+        with self.assertRaises(TraceError) as raised:
+            run_trace(follow_children=True)
+
+        self.assertIn("--follow-children requires --pid", str(raised.exception))
+
     def test_reports_missing_bcc(self):
         with patch("kernelguard.controller._is_root", return_value=True):
             with patch(
@@ -459,6 +465,56 @@ class TraceErrorTests(unittest.TestCase):
         )
         self.assertIn("Trace summary:", output.getvalue())
         self.assertIn("pid=123", output.getvalue())
+
+    def test_follow_children_seeds_pid_map_and_sets_bpf_constant(self):
+        bcc = MagicMock()
+        bpf = bcc.BPF.return_value
+        pid_map = MagicMock()
+        bpf.__getitem__.side_effect = lambda name: (
+            pid_map if name == "target_pids" else MagicMock()
+        )
+        bpf.perf_buffer_poll.side_effect = KeyboardInterrupt
+        output = io.StringIO()
+
+        with patch("kernelguard.controller._pid_exists", return_value=True):
+            with patch("kernelguard.controller._is_root", return_value=True):
+                with patch(
+                    "kernelguard.controller.importlib.import_module",
+                    return_value=bcc,
+                ):
+                    with contextlib.redirect_stdout(output):
+                        run_trace(pid=123, follow_children=True)
+
+        key, value = pid_map.__setitem__.call_args.args
+        self.assertEqual(key.value, 123)
+        self.assertEqual(value.value, 1)
+        source = bcc.BPF.call_args.kwargs["text"]
+        self.assertIn("#define KG_FOLLOW_CHILDREN 1", source)
+        self.assertNotIn("@FOLLOW_CHILDREN@", source)
+        self.assertIn("and its child processes", output.getvalue())
+        self.assertIn("follow_children=true", output.getvalue())
+
+    def test_follow_children_map_error_cleans_up_and_reports_failure(self):
+        bcc = MagicMock()
+        bpf = bcc.BPF.return_value
+        pid_map = MagicMock()
+        pid_map.__setitem__.side_effect = RuntimeError("map unavailable")
+        bpf.__getitem__.side_effect = lambda name: (
+            pid_map if name == "target_pids" else MagicMock()
+        )
+
+        with patch("kernelguard.controller._pid_exists", return_value=True):
+            with patch("kernelguard.controller._is_root", return_value=True):
+                with patch(
+                    "kernelguard.controller.importlib.import_module",
+                    return_value=bcc,
+                ):
+                    with self.assertRaises(TraceError) as raised:
+                        run_trace(pid=123, follow_children=True)
+
+        self.assertEqual(raised.exception.exit_code, 4)
+        self.assertIn("Could not initialize PID tracking", str(raised.exception))
+        bpf.cleanup.assert_called_once_with()
 
     def test_ctrl_c_inside_event_callback_cleans_up_and_prints_summary(self):
         bcc = MagicMock()

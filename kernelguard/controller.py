@@ -264,7 +264,10 @@ def run_trace(
     output_format: str = "text",
     debug: bool = False,
     pid: int | None = None,
+    follow_children: bool = False,
 ) -> None:
+    if follow_children and pid is None:
+        raise TraceError("--follow-children requires --pid.", 1)
     if pid is not None and not _pid_exists(pid):
         raise TraceError(f"Process with PID {pid} does not exist.", 1)
 
@@ -279,7 +282,15 @@ def run_trace(
             ) from exc
         print(f"Output file: {output}", flush=True)
     try:
-        _run_trace(output_file, output, quiet, output_format, debug, pid)
+        _run_trace(
+            output_file,
+            output,
+            quiet,
+            output_format,
+            debug,
+            pid,
+            follow_children,
+        )
     finally:
         if output_file is not None:
             output_file.close()
@@ -292,6 +303,7 @@ def _run_trace(
     output_format: str,
     debug: bool,
     pid: int | None,
+    follow_children: bool,
 ) -> None:
     if not _is_root():
         raise TraceError(
@@ -328,6 +340,7 @@ def _run_trace(
         source = program.read_text(encoding="utf-8")
         for placeholder, value in (
             ("@TARGET_TGID@", 0 if pid is None else pid),
+            ("@FOLLOW_CHILDREN@", int(follow_children)),
             ("@TRACER_TGID@", tracer_tgid),
             ("@OUTPUT_INODE@", output_inode),
             ("@OUTPUT_DEVICE@", output_device),
@@ -336,7 +349,7 @@ def _run_trace(
         if debug:
             print("BPF constants:", file=sys.stderr, flush=True)
             for line in source.splitlines():
-                if line.startswith("#define KERNELGUARD_"):
+                if line.startswith(("#define KERNELGUARD_", "#define KG_")):
                     print(line, file=sys.stderr, flush=True)
         bpf = bcc.BPF(text=source)
     except Exception as exc:
@@ -350,6 +363,16 @@ def _run_trace(
             "Run 'kernelguard doctor' to check your BCC and kernel setup.",
             4,
         ) from exc
+
+    if follow_children:
+        try:
+            bpf["target_pids"][ctypes.c_uint32(pid)] = ctypes.c_ubyte(1)
+        except Exception as exc:
+            bpf.cleanup()
+            raise TraceError(
+                f"Could not initialize PID tracking for PID {pid}: {exc}",
+                4,
+            ) from exc
 
     event_counts = {"execve": 0, "connect": 0, "write": 0}
     self_skipped = 0
@@ -477,6 +500,8 @@ def _run_trace(
         startup = "Tracing execve, tcp_connect, and vfs_write events"
         if pid is not None:
             startup += f" for PID {pid}"
+        if follow_children:
+            startup += " and its child processes"
         print(f"{startup}; press Ctrl-C to stop.", flush=True)
         if output_format == "text":
             emit_line(EVENT_HEADER)
@@ -506,4 +531,6 @@ def _run_trace(
                     summary += f", output={output}"
                 if pid is not None:
                     summary += f", pid={pid}"
+                if follow_children:
+                    summary += ", follow_children=true"
                 print(summary, flush=True)
