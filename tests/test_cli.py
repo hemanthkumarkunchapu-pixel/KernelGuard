@@ -17,6 +17,12 @@ class CliTests(unittest.TestCase):
         args = create_parser().parse_args(["trace", "--pid", "123"])
         self.assertEqual(args.pid, 123)
 
+    def test_trace_command_parses_child_process_option(self):
+        args = create_parser().parse_args(
+            ["trace", "--pid", "123", "--follow-children"]
+        )
+        self.assertTrue(args.follow_children)
+
     def test_trace_command_rejects_invalid_pids(self):
         for value in ("0", "-1", "abc"):
             with self.subTest(value=value):
@@ -56,6 +62,7 @@ class CliTests(unittest.TestCase):
             output_format="json",
             debug=False,
             pid=None,
+            follow_children=False,
         )
 
     @patch("kernelguard.cli.run_trace")
@@ -69,7 +76,30 @@ class CliTests(unittest.TestCase):
             output_format="text",
             debug=False,
             pid=123,
+            follow_children=False,
         )
+
+    @patch("kernelguard.cli.run_trace")
+    def test_trace_passes_follow_children_to_controller(self, run_trace):
+        exit_code = main(["trace", "--pid", "123", "--follow-children"])
+
+        self.assertEqual(exit_code, 0)
+        run_trace.assert_called_once_with(
+            output=None,
+            quiet=False,
+            output_format="text",
+            debug=False,
+            pid=123,
+            follow_children=True,
+        )
+
+    @patch("kernelguard.cli.run_trace")
+    def test_follow_children_requires_pid(self, run_trace):
+        with self.assertRaises(SystemExit) as raised:
+            main(["trace", "--follow-children"])
+
+        self.assertEqual(raised.exception.code, 2)
+        run_trace.assert_not_called()
 
     def test_invalid_trace_format_is_rejected(self):
         with self.assertRaises(SystemExit) as raised:

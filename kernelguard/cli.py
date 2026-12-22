@@ -39,6 +39,11 @@ def create_parser() -> argparse.ArgumentParser:
         help="trace only this process ID",
     )
     trace_parser.add_argument(
+        "--follow-children",
+        action="store_true",
+        help="also trace processes spawned by --pid, recursively",
+    )
+    trace_parser.add_argument(
         "--quiet",
         action="store_true",
         help="do not print event lines to the terminal",
@@ -59,8 +64,11 @@ def create_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = create_parser().parse_args(argv)
+    parser = create_parser()
+    args = parser.parse_args(argv)
     if args.command == "trace":
+        if args.follow_children and args.pid is None:
+            parser.error("--follow-children requires --pid")
         try:
             run_trace(
                 output=args.output,
@@ -68,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
                 output_format=args.format,
                 debug=args.debug,
                 pid=args.pid,
+                follow_children=args.follow_children,
             )
             return 0
         except TraceError as exc:
