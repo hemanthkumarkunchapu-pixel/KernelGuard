@@ -1,6 +1,29 @@
 # KernelGuard
 
-KernelGuard is a Linux command-line tool that uses eBPF and BCC to observe process execution, TCP connection attempts, and file writes. It records Linux `execve` events, including the process ID, parent process ID, user ID, command name, and filename passed to `execve`; `tcp_connect` events with the process ID, user ID, command name, address family, destination address, and destination port; and regular-file `vfs_write` events with the process ID, user ID, command name, file path, and byte count. Its `doctor` command checks whether the environment has the prerequisites for tracing.
+KernelGuard is a Linux command-line tool that uses eBPF and BCC to observe three kinds of activity on a system: process execution, TCP connection attempts, and file writes. It is designed to give you a live, low-level view of what processes are doing without modifying them.
+
+KernelGuard is observational. It records and reports events; it does not block them.
+
+## Project overview
+
+Understanding what a program actually does on a Linux system (which commands it launches, which hosts it connects to, and which files it writes) is useful for debugging, auditing, and security investigation. KernelGuard uses eBPF probes attached to kernel functions to capture these events as they happen. Its `doctor` command helps confirm that the environment can support tracing before you start.
+
+## Objectives
+
+- Observe process execution, outbound TCP connection attempts, and regular-file writes from the Linux kernel.
+- Provide a simple command-line interface for starting, filtering, and recording traces.
+- Check the environment for the prerequisites that eBPF tracing depends on.
+- Produce output as human-readable text or as machine-readable JSON lines.
+
+## Features
+
+- **`execve` events:** process ID, parent process ID, user ID, command name, and the filename passed to `execve`.
+- **`tcp_connect` events:** process ID, user ID, command name, address family, destination address, and destination port.
+- **`vfs_write` events:** process ID, user ID, command name, file path, and byte count, for regular files only.
+- **`doctor` command:** checks Linux, kernel version, root access, BCC import, and whether BTF data or kernel headers are present.
+- **Single-PID filtering:** trace only one process, optionally including its descendants.
+- **Flexible output:** text or JSON, to the terminal or to a file, with an option to suppress terminal event lines.
+- **Summary on exit:** when stopped, the tracer reports events seen and lost, counts per event type, elapsed runtime, and parse errors.
 
 ## Requirements
 
@@ -56,6 +79,32 @@ Trace a process and its descendants:
 ```sh
 sudo python3 -m kernelguard trace --pid 1234 --follow-children
 ```
+
+## Technical documentation
+
+### Event types
+
+| Event | Source | Fields |
+|---|---|---|
+| `execve` | Process execution | PID, parent PID, UID, command name, filename passed to `execve` |
+| `tcp_connect` | Outbound TCP connection attempts | PID, UID, command name, address family, destination address, destination port |
+| `vfs_write` | Regular-file writes | PID, UID, command name, file path, byte count, `truncated` flag |
+
+### Path reconstruction for writes
+
+For `vfs_write` events, the file path is assembled from up to eight dentry-name components, each stored in a fixed 32-byte slot. If the path cannot be fully reconstructed, the event is marked `truncated`. When the kernel does not permit the tracer to read the dentry ancestry, the tracer reports only the file's base name and marks the path as truncated.
+
+### Filtering rules for writes
+
+The tracer ignores:
+
+- Zero-byte writes.
+- Writes to anything other than regular files.
+- Writes performed by the tracer's own process.
+
+### Process following
+
+`--follow-children` applies only together with `--pid`. It extends tracing to the specified process and every process it spawns, recursively.
 
 ## Status
 
