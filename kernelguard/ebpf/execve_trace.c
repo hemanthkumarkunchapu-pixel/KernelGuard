@@ -1,5 +1,4 @@
 /* Provide opaque layouts for types referenced by newer kernel headers. */
-struct bpf_wq { __u64 __opaque[2]; } __attribute__((aligned(8)));
 struct bpf_task_work { __u64 __opaque; } __attribute__((aligned(8)));
 
 #include <uapi/linux/ptrace.h>
