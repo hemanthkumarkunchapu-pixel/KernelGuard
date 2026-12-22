@@ -40,6 +40,7 @@ When stopped with Ctrl-C, the tracer prints the number of events seen and lost, 
 The `trace` command accepts these options:
 
 - `--output FILE`: append event lines to a file.
+- `--pid PID`: trace only the specified positive process ID. The process must exist when tracing starts.
 - `--quiet`: suppress event lines in the terminal; startup and final summary messages remain.
 - `--format text|json`: choose text output (the default) or one JSON object per event line. JSON formatting applies to event lines.
 
@@ -51,6 +52,6 @@ sudo python3 -m kernelguard trace --output events.jsonl --quiet --format json
 
 ## Status
 
-`execve`, `tcp_connect`, and `vfs_write` logging work today. User-configurable PID filtering, blocking, and policies are planned and are not implemented.
+`execve`, `tcp_connect`, and `vfs_write` logging and single-PID filtering work today. Child processes are not followed yet. Blocking and policies are planned and are not implemented.
 
 For a description of the current components and event flow, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

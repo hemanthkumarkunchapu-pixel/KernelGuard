@@ -5,6 +5,16 @@ from kernelguard.controller import TraceError, run_trace
 from kernelguard.env_check import check_environment
 
 
+def _positive_pid(value: str) -> int:
+    try:
+        pid = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("PID must be a positive integer") from exc
+    if pid <= 0:
+        raise argparse.ArgumentTypeError("PID must be a positive integer")
+    return pid
+
+
 def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kernelguard",
@@ -21,6 +31,12 @@ def create_parser() -> argparse.ArgumentParser:
         "--output",
         metavar="FILE",
         help="append event lines to FILE",
+    )
+    trace_parser.add_argument(
+        "--pid",
+        type=_positive_pid,
+        metavar="PID",
+        help="trace only this process ID",
     )
     trace_parser.add_argument(
         "--quiet",
@@ -51,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
                 quiet=args.quiet,
                 output_format=args.format,
                 debug=args.debug,
+                pid=args.pid,
             )
             return 0
         except TraceError as exc:

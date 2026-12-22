@@ -11,6 +11,18 @@ class CliTests(unittest.TestCase):
     def test_trace_command_parses(self):
         args = create_parser().parse_args(["trace"])
         self.assertEqual(args.command, "trace")
+        self.assertIsNone(args.pid)
+
+    def test_trace_command_parses_positive_pid(self):
+        args = create_parser().parse_args(["trace", "--pid", "123"])
+        self.assertEqual(args.pid, 123)
+
+    def test_trace_command_rejects_invalid_pids(self):
+        for value in ("0", "-1", "abc"):
+            with self.subTest(value=value):
+                with self.assertRaises(SystemExit) as raised:
+                    create_parser().parse_args(["trace", "--pid", value])
+                self.assertEqual(raised.exception.code, 2)
 
     def test_trace_command_parses_output_and_quiet_options(self):
         args = create_parser().parse_args(
@@ -43,6 +55,20 @@ class CliTests(unittest.TestCase):
             quiet=False,
             output_format="json",
             debug=False,
+            pid=None,
+        )
+
+    @patch("kernelguard.cli.run_trace")
+    def test_trace_passes_pid_to_controller(self, run_trace):
+        exit_code = main(["trace", "--pid", "123"])
+
+        self.assertEqual(exit_code, 0)
+        run_trace.assert_called_once_with(
+            output=None,
+            quiet=False,
+            output_format="text",
+            debug=False,
+            pid=123,
         )
 
     def test_invalid_trace_format_is_rejected(self):

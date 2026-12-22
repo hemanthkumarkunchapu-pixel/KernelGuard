@@ -246,12 +246,28 @@ def _is_root() -> bool:
         return False
 
 
+def _pid_exists(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def run_trace(
     output: str | None = None,
     quiet: bool = False,
     output_format: str = "text",
     debug: bool = False,
+    pid: int | None = None,
 ) -> None:
+    if pid is not None and not _pid_exists(pid):
+        raise TraceError(f"Process with PID {pid} does not exist.", 1)
+
     output_file: TextIO | None = None
     if output is not None:
         try:
@@ -263,7 +279,7 @@ def run_trace(
             ) from exc
         print(f"Output file: {output}", flush=True)
     try:
-        _run_trace(output_file, output, quiet, output_format, debug)
+        _run_trace(output_file, output, quiet, output_format, debug, pid)
     finally:
         if output_file is not None:
             output_file.close()
@@ -275,6 +291,7 @@ def _run_trace(
     quiet: bool,
     output_format: str,
     debug: bool,
+    pid: int | None,
 ) -> None:
     if not _is_root():
         raise TraceError(
@@ -310,6 +327,7 @@ def _run_trace(
     try:
         source = program.read_text(encoding="utf-8")
         for placeholder, value in (
+            ("@TARGET_TGID@", 0 if pid is None else pid),
             ("@TRACER_TGID@", tracer_tgid),
             ("@OUTPUT_INODE@", output_inode),
             ("@OUTPUT_DEVICE@", output_device),
@@ -456,11 +474,10 @@ def _run_trace(
 
     try:
         bpf["events"].open_perf_buffer(handle_event, lost_cb=handle_lost)
-        print(
-            "Tracing execve, tcp_connect, and vfs_write events; "
-            "press Ctrl-C to stop.",
-            flush=True,
-        )
+        startup = "Tracing execve, tcp_connect, and vfs_write events"
+        if pid is not None:
+            startup += f" for PID {pid}"
+        print(f"{startup}; press Ctrl-C to stop.", flush=True)
         if output_format == "text":
             emit_line(EVENT_HEADER)
         while not interrupted:
@@ -487,4 +504,6 @@ def _run_trace(
                 )
                 if output is not None:
                     summary += f", output={output}"
+                if pid is not None:
+                    summary += f", pid={pid}"
                 print(summary, flush=True)

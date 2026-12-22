@@ -349,6 +349,21 @@ class TraceErrorTests(unittest.TestCase):
         self.assertEqual(raised.exception.exit_code, 2)
         self.assertIn("must be run as root", str(raised.exception))
 
+    def test_missing_pid_fails_before_loading_bpf(self):
+        bcc = MagicMock()
+        output = io.StringIO()
+        with patch("kernelguard.controller._pid_exists", return_value=False):
+            with patch(
+                "kernelguard.controller.importlib.import_module",
+                return_value=bcc,
+            ):
+                with contextlib.redirect_stderr(output):
+                    exit_code = main(["trace", "--pid", "987654"])
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("ERROR: Process with PID 987654 does not exist", output.getvalue())
+        bcc.BPF.assert_not_called()
+
     def test_reports_missing_bcc(self):
         with patch("kernelguard.controller._is_root", return_value=True):
             with patch(
@@ -407,6 +422,7 @@ class TraceErrorTests(unittest.TestCase):
         )
         self.assertIn("#define KERNELGUARD_OUTPUT_INODE 0ULL", source)
         self.assertIn("#define KERNELGUARD_OUTPUT_DEVICE 0ULL", source)
+        self.assertIn("#define KG_TARGET_TGID 0", source)
         self.assertNotIn("@TRACER_TGID@", source)
         self.assertIn("TIME", output.getvalue())
         self.assertIn("Events lost: 7", output.getvalue())
@@ -418,6 +434,31 @@ class TraceErrorTests(unittest.TestCase):
         self.assertIn("execve=0, connect=0, write=0", output.getvalue())
         self.assertIn("parse_errors=0", output.getvalue())
         bpf["events"].open_perf_buffer.assert_called_once()
+
+    def test_pid_is_substituted_and_shown_in_startup_and_summary(self):
+        bcc = MagicMock()
+        bpf = bcc.BPF.return_value
+        bpf.perf_buffer_poll.side_effect = KeyboardInterrupt
+        output = io.StringIO()
+
+        with patch("kernelguard.controller._pid_exists", return_value=True):
+            with patch("kernelguard.controller._is_root", return_value=True):
+                with patch(
+                    "kernelguard.controller.importlib.import_module",
+                    return_value=bcc,
+                ):
+                    with contextlib.redirect_stdout(output):
+                        run_trace(pid=123)
+
+        source = bcc.BPF.call_args.kwargs["text"]
+        self.assertIn("#define KG_TARGET_TGID 123", source)
+        self.assertNotIn("@TARGET_TGID@", source)
+        self.assertIn(
+            "Tracing execve, tcp_connect, and vfs_write events for PID 123;",
+            output.getvalue(),
+        )
+        self.assertIn("Trace summary:", output.getvalue())
+        self.assertIn("pid=123", output.getvalue())
 
     def test_ctrl_c_inside_event_callback_cleans_up_and_prints_summary(self):
         bcc = MagicMock()

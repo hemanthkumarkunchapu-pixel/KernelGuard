@@ -1,17 +1,23 @@
 # Changelog
 
+## PID filtering
+
+- Added `trace --pid PID` to log events for one existing process.
+- Added PID validation and included the selected PID in the startup message and Ctrl-C summary.
+- Updated the documented status; child processes are not followed yet, and blocking and policies remain planned.
+
 ## vfs_write logging
 
 - Added logging for regular-file `vfs_write` events, including the file path, byte count, and path-truncation status.
 - Added text and JSON output and Ctrl-C event counts for writes.
 - Skip zero-byte writes and the tracer's own process to reduce noise and avoid tracing `--output` writes.
-- Updated the documented status; configurable PID filtering, blocking, and policies remain planned.
+- Updated the documented status; blocking and policies remain planned.
 
 ## tcp_connect logging
 
 - Added IPv4 and IPv6 `tcp_connect` event logging alongside `execve`.
 - Added event names to text and JSON output, plus per-event counts in the Ctrl-C summary.
-- Updated the documented status; configurable PID filtering, blocking, and policies remain planned.
+- Updated the documented status; blocking and policies remain planned.
 
 ## Week 1
 

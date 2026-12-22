@@ -16,6 +16,7 @@ struct bpf_task_work { __u64 __opaque; } __attribute__((aligned(8)));
 #define PATH_COMPONENTS 8
 #define PATH_COMPONENT_SIZE 32
 
+#define KG_TARGET_TGID @TARGET_TGID@
 #define KERNELGUARD_TRACER_TGID @TRACER_TGID@U
 #define KERNELGUARD_OUTPUT_INODE @OUTPUT_INODE@ULL
 #define KERNELGUARD_OUTPUT_DEVICE @OUTPUT_DEVICE@ULL
@@ -48,6 +49,10 @@ TRACEPOINT_PROBE(syscalls, sys_enter_execve)
     struct task_struct *task;
     struct task_struct *parent = NULL;
 
+    if (KG_TARGET_TGID != 0 &&
+        (bpf_get_current_pid_tgid() >> 32) != KG_TARGET_TGID)
+        return 0;
+
     event.event_type = EVENT_EXECVE;
     event.timestamp_ns = bpf_ktime_get_ns();
     event.pid = (u32)(bpf_get_current_pid_tgid() >> 32);
@@ -63,9 +68,15 @@ TRACEPOINT_PROBE(syscalls, sys_enter_execve)
 
 int trace_tcp_connect(struct pt_regs *ctx)
 {
-    struct sock *sk = (struct sock *)PT_REGS_PARM1(ctx);
-    struct kernelguard_event event = {};
+    struct sock *sk;
+    struct kernelguard_event event;
 
+    if (KG_TARGET_TGID != 0 &&
+        (bpf_get_current_pid_tgid() >> 32) != KG_TARGET_TGID)
+        return 0;
+
+    sk = (struct sock *)PT_REGS_PARM1(ctx);
+    event = (struct kernelguard_event){};
     event.event_type = EVENT_CONNECT;
     event.timestamp_ns = bpf_ktime_get_ns();
     event.pid = (u32)(bpf_get_current_pid_tgid() >> 32);
@@ -93,9 +104,9 @@ int trace_tcp_connect(struct pt_regs *ctx)
 
 int trace_vfs_write(struct pt_regs *ctx)
 {
-    struct file *file = (struct file *)PT_REGS_PARM1(ctx);
-    u64 count = (u64)PT_REGS_PARM3(ctx);
-    u32 pid = (u32)(bpf_get_current_pid_tgid() >> 32);
+    struct file *file;
+    u64 count;
+    u32 pid;
     struct inode *inode = NULL;
     struct super_block *superblock = NULL;
     struct dentry *dentry = NULL;
@@ -105,8 +116,16 @@ int trace_vfs_write(struct pt_regs *ctx)
     u16 mode = 0;
     int depth = 0;
     int path_ok = 1;
-    struct kernelguard_event event = {};
+    struct kernelguard_event event;
 
+    if (KG_TARGET_TGID != 0 &&
+        (bpf_get_current_pid_tgid() >> 32) != KG_TARGET_TGID)
+        return 0;
+
+    file = (struct file *)PT_REGS_PARM1(ctx);
+    count = (u64)PT_REGS_PARM3(ctx);
+    pid = (u32)(bpf_get_current_pid_tgid() >> 32);
+    event = (struct kernelguard_event){};
     if (count == 0 || pid == KERNELGUARD_TRACER_TGID)
         return 0;
     bpf_probe_read_kernel(&inode, sizeof(inode), &file->f_inode);
