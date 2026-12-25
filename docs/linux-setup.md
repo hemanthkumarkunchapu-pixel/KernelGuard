@@ -47,7 +47,9 @@ sudo python3 -m kernelguard doctor
 Every check should report `PASS`. Then run the tracer:
 
 ```sh
-sudo python3 -m kernelguard trace [--output FILE] [--quiet] [--debug]
+sudo python3 -m kernelguard trace [--output FILE] [--pid PID]
+                                [--follow-children] [--quiet] [--debug]
+                                [--format text|json]
 ```
 
 `--output FILE` appends event lines to a file, and `--quiet` suppresses event
