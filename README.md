@@ -27,17 +27,18 @@ Understanding what a program actually does on a Linux system (which commands it 
 
 ## Requirements
 
-- Linux, including WSL2 running Ubuntu. Run the commands inside Ubuntu/WSL, not in Windows PowerShell.
-- Root access to run the tracer.
-- BCC and its Python bindings installed from Ubuntu system packages.
-- Kernel BTF at `/sys/kernel/btf/vmlinux` is sufficient for BCC to compile the eBPF program; `doctor` checks this.
+- Linux, including Ubuntu running in WSL2.
 - Python 3.10 or newer.
+- Root access.
+- BCC and its Python bindings from Ubuntu system packages.
 
-## Install
+Kernel BTF at `/sys/kernel/btf/vmlinux` is sufficient for BCC to compile the eBPF program.
 
-On Ubuntu or WSL2 Ubuntu, install BCC and its Python bindings:
+## Installation
 
-```sh
+Run all commands from Ubuntu or WSL2 Ubuntu, not Windows PowerShell:
+
+```bash
 sudo apt update
 sudo apt install bpfcc-tools python3-bpfcc
 ```
