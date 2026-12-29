@@ -1,10 +1,16 @@
 # Changelog
 
+## Recursive child-process tracing
+
+- Added the opt-in `trace --pid PID --follow-children` option to trace a process and its descendants.
+- Kept `--pid PID` behavior unchanged when `--follow-children` is not used.
+- Added CLI/controller tests and updated usage documentation.
+
 ## PID filtering
 
 - Added `trace --pid PID` to log events for one existing process.
 - Added PID validation and included the selected PID in the startup message and Ctrl-C summary.
-- Updated the documented status; child processes are not followed yet, and blocking and policies remain planned.
+- At that time, child processes were not followed; blocking and policies remained planned.
 
 ## vfs_write logging
 

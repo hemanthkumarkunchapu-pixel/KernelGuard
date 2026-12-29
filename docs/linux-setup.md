@@ -18,7 +18,7 @@ wsl
 Then change to the project inside WSL:
 
 ```sh
-cd "/mnt/c/INTERNSHIP INFO TACT/KernelGuard"
+cd "/mnt/c/Users/Dell/Desktop/KernelGuard"
 ```
 
 Do not run `cd "/mnt/c/..."` or `sudo python3 ...` directly in PowerShell;
